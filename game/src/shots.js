@@ -1,79 +1,117 @@
-// The screenshot scenes behind ?shot=start|play|end. Each one plays the real rules forward from a
-// fresh world for a fixed number of steps, steered by a simple autopilot (look ahead each way the
-// paddle could move, keep clear of blocks, chase the lowest coin when that is safe), so the frame
-// is what a short game really looks like and the same seed always gives the same frame.
-import { FIELD, PLAYER, STEP } from './config.js';
-import { EVENT_OVER, KIND_BLOCK } from './world.js';
-import { SCREEN_OVER, SCREEN_PLAY, SCREEN_TITLE } from './render.js';
+// The four screenshot scenes behind ?shot=start|play|crisis|end&seed=N. Each one plays the REAL
+// rules forward in a fixed order - fly, sweep, answer, dock - so the frame is a survey that could
+// actually happen and the same seed always charts the same frame. Nothing here draws; it returns
+// which overlay the renderer should add (the briefing, the storm card, the victory totals).
+import { SHIP, STEP } from './config.js';
+import { PHASE_END, PHASE_BRIEFING, PHASE_SURVEY } from './world.js';
 
-const START_SECONDS = 5;
-const PLAY_SECONDS = 26;
-const END_LIMIT_SECONDS = 600;
+/** Thrust toward one point; this is how the staged hull covers ground and burns fuel. */
+function thrustToward(world, x, y, seconds) {
+  const steps = Math.max(1, Math.round(seconds / STEP));
+  for (let index = 0; index < steps; index += 1) {
+    const ship = world.state.ship;
+    const dx = x - ship.x;
+    const dy = y - ship.y;
+    const length = Math.hypot(dx, dy) || 1;
+    world.step(STEP, { thrustX: dx / length, thrustY: dy / length });
+  }
+}
+
 /**
- * How far ahead, in seconds, the autopilot checks each way it could move: the play scene's pilot
- * looks well ahead and keeps all its lives; the end scene's looks only a moment ahead, so it is
- * caught out once the blocks speed up, as a hurried player is.
+ * Burn fuel while steering clear of the nearest rock: the survey is running thin on purpose, and
+ * a pilot in that state spends the drive dodging rather than flying straight through the belt.
  */
-const HORIZON_PLAY = 0.7;
-const HORIZON_END = 0.25;
-const SAMPLE = 1 / 30;
-const DIRECTIONS = [0, -1, 1];
-/** Extra room, each side, it keeps between the paddle and a block. */
-const MARGIN = 10;
-
-/** Seconds until moving in `direction` (-1, 0, 1) runs the paddle into a block; Infinity when it never does. */
-function timeToHit(state, direction, horizon) {
-  const player = state.player;
-  for (let t = SAMPLE; t <= horizon; t += SAMPLE) {
-    const x = Math.min(FIELD.width - player.width, Math.max(0, player.x + direction * PLAYER.speed * t));
-    for (let index = 0; index < state.items.length; index += 1) {
-      const item = state.items[index];
-      if (!item.active || item.kind !== KIND_BLOCK) continue;
-      const y = item.y + item.speed * t;
-      if (y + item.height > player.y && y < player.y + player.height && item.x < x + player.width + MARGIN && item.x + item.width > x - MARGIN) return t;
+function evadeBurn(world, seconds) {
+  const steps = Math.max(1, Math.round(seconds / STEP));
+  for (let index = 0; index < steps; index += 1) {
+    const ship = world.state.ship;
+    let nearest = null;
+    let nearestGap = Infinity;
+    for (const rock of world.state.rocks) {
+      const gap = Math.hypot(rock.x - ship.x, rock.y - ship.y) - rock.radius;
+      if (gap < nearestGap) {
+        nearestGap = gap;
+        nearest = rock;
+      }
     }
+    let dx = 0;
+    let dy = -1;
+    if (nearest !== null && nearestGap < 150) {
+      dx = ship.x - nearest.x;
+      dy = ship.y - nearest.y;
+    } else {
+      dx = Math.cos(world.state.elapsed * 1.7);
+      dy = Math.sin(world.state.elapsed * 1.7);
+    }
+    const length = Math.hypot(dx, dy) || 1;
+    world.step(STEP, { thrustX: dx / length, thrustY: dy / length });
   }
-  return Infinity;
 }
 
-/** Of the safe ways to move, the one toward the lowest coin (or the centre); else the one that is hit last. */
-function autopilot(state, horizon) {
-  const player = state.player;
-  let coin = null;
-  for (let index = 0; index < state.items.length; index += 1) {
-    const item = state.items[index];
-    if (item.active && item.kind !== KIND_BLOCK && (coin === null || item.y > coin.y)) coin = item;
+/** One scan sweep from where the hull floats: opens a dilemma or lands the site's discovery. */
+function sweep(world) {
+  const steps = Math.ceil((SHIP.scanSeconds + 0.8) / STEP);
+  for (let index = 0; index < steps; index += 1) {
+    const hadDilemma = world.state.activeDilemma !== null;
+    world.step(STEP, { scan: true });
+    if (!hadDilemma && world.state.activeDilemma !== null) return;
+    if (index > 0 && !world.state.scan.active) return;
   }
-  const target = coin === null ? FIELD.width / 2 : coin.x + coin.width / 2;
-  const centre = player.x + player.width / 2;
-  const wanted = target > centre + 8 ? 1 : target < centre - 8 ? -1 : 0;
-  let best = wanted;
-  let bestTime = timeToHit(state, wanted, horizon);
-  for (let index = 0; index < DIRECTIONS.length && bestTime !== Infinity; index += 1) {
-    const time = timeToHit(state, DIRECTIONS[index], horizon);
-    if (time > bestTime) {
-      bestTime = time;
-      best = DIRECTIONS[index];
-    }
-  }
-  return best;
+}
+
+/** Fly to a site's neighbourhood, hold position, and sweep it. */
+function survey(world, siteId, burnSeconds) {
+  const site = world.state.sites.find((entry) => entry.id === siteId);
+  if (!site) return;
+  thrustToward(world, site.x, site.y, burnSeconds);
+  world.teleport(siteId, -46, 30);
+  sweep(world);
+}
+
+/** A short coast so the last discovery's banner is still on screen in the frame. */
+function coast(world, seconds) {
+  const steps = Math.max(1, Math.round(seconds / STEP));
+  for (let index = 0; index < steps; index += 1) world.step(STEP, {});
 }
 
 /**
- * Set `world` to the named scene (start, play or end; any other name is start) and return the
- * screen to draw over it and the best score to show.
+ * Stage one of the four scenes on `world` (already built from the shot's seed) and report the
+ * overlay the renderer should draw over the chart: 'briefing', 'survey' or 'end'.
  */
 export function stageShot(name, world) {
-  world.reset();
-  if (name !== 'play' && name !== 'end') {
-    for (let index = 0; index < START_SECONDS / STEP; index += 1) world.step(STEP, 0, true);
-    return { screen: SCREEN_TITLE, best: 0 };
+  const scene = name === 'play' || name === 'crisis' || name === 'end' ? name : 'start';
+  if (scene === 'start') {
+    // The briefing: full tanks, one log line, the chart untouched. The player flies from here.
+    coast(world, 0.5);
+    return { phase: PHASE_BRIEFING, scene };
   }
-  const limit = name === 'end' ? END_LIMIT_SECONDS : PLAY_SECONDS;
-  const horizon = name === 'end' ? HORIZON_END : HORIZON_PLAY;
-  for (let index = 0; index < limit / STEP; index += 1) {
-    if (world.step(STEP, autopilot(world.state, horizon), false) & EVENT_OVER) break;
+
+  world.begin();
+  survey(world, 'kethra3', 2.0);
+  if (scene === 'play') {
+    survey(world, 'orun', 2.0);
+    coast(world, 0.9);
+    return { phase: PHASE_SURVEY, scene };
   }
-  const over = world.state.lives === 0;
-  return { screen: over ? SCREEN_OVER : SCREEN_PLAY, best: world.state.score };
+
+  survey(world, 'orun', 2.0);
+  survey(world, 'vellum', 2.2);
+  world.answer('1');
+
+  if (scene === 'crisis') {
+    evadeBurn(world, 6.0);
+    survey(world, 'thal', 1.4);
+    coast(world, 0.7);
+    return { phase: PHASE_SURVEY, scene };
+  }
+
+  // The end scene: ride the storm, tap the far depot's cache, spend the drive down, then the
+  // beacon answers because all five contacts are charted.
+  survey(world, 'thal', 1.2);
+  world.answer('1');
+  survey(world, 'ashen', 2.0);
+  evadeBurn(world, 24.0);
+  survey(world, 'beacon', 1.2);
+  coast(world, 0.6);
+  return { phase: world.state.phase === PHASE_END ? PHASE_END : PHASE_SURVEY, scene };
 }

@@ -1,105 +1,152 @@
-// Boot and the one loop: input is read every frame, the world advances in fixed 1/60 s steps
-// (several in a slow frame, none in a fast one), and the renderer paints what is there. The game
-// moves between four screens: title, play, paused and game over.
+// Boot and the one loop: input is read every frame, the survey advances in fixed 1/60 s steps
+// (several in a slow frame, none in a fast one) and the renderer paints what is there.
 //
-// ?seed=N fixes the falling pattern. ?shot=start|play|end (with &seed=N) stages that scene
-// instead of running the loop, paints it twice and sets window.__shotReady for a screenshot.
-import { BEST_KEY, LIVES, STEP } from './config.js';
-import { createRandom } from './random.js';
-import { createWorld, EVENT_HIT, EVENT_OVER } from './world.js';
-import { ACTION_CONFIRM, ACTION_PAUSE, createInput } from './input.js';
-import { createRenderer, SCREEN_OVER, SCREEN_PAUSED, SCREEN_PLAY, SCREEN_TITLE } from './render.js';
+// ?seed=N fixes the belt. ?shot=start|play|crisis|end (with &seed=N) stages that survey through
+// the real rules instead of running the loop, paints it twice and sets window.__shotReady for a
+// screenshot. window.__VOIDLIGHT__.getSnapshot() reports the live state to the capture script.
+import { FIELD, STEP } from './config.js';
+import { createRandom, createStarField, createDustField } from './random.js';
+import { createWorld, formatClock, chartedCount, nextTarget, PHASE_BRIEFING, PHASE_END } from './world.js';
+import { ACTION_ANSWER_1, ACTION_ANSWER_2, ACTION_CONFIRM, ACTION_PAUSE, createInput } from './input.js';
+import { createRenderer } from './render.js';
 import { stageShot } from './shots.js';
 
-/** The longest frame the loop catches up on; a longer stall (a hidden tab) is dropped, not replayed. */
 const MAX_FRAME = 0.25;
+const TURN_RATE = 2.6;
 
 const params = new URLSearchParams(window.location.search);
 const shot = params.get('shot');
 const seedParam = Number.parseInt(params.get('seed') ?? '', 10);
-const seed = Number.isInteger(seedParam) ? seedParam : Math.floor(Math.random() * 4294967296);
+const seed = Number.isInteger(seedParam) ? seedParam : 7;
 
 const canvas = document.getElementById('game');
-const status = document.getElementById('status');
-const world = createWorld(createRandom(seed));
+const statusLine = document.getElementById('status');
 const renderer = createRenderer(canvas);
+const chance = createRandom(seed);
+const starField = createStarField(chance, 744, 452);
+const dust = createDustField(chance, 744, 452, 70);
 
-function readBest() {
-  try {
-    return Number.parseInt(window.localStorage.getItem(BEST_KEY) ?? '0', 10) || 0;
-  } catch {
-    return 0;
-  }
+function announce(message) {
+  statusLine.textContent = message;
 }
 
-function saveBest(value) {
-  try {
-    window.localStorage.setItem(BEST_KEY, String(value));
-  } catch {
-    // Storage can be off (private windows): the best score then lasts this visit only.
+/** Window pixels to the 1280x720 logical playfield, for the dilemma card's click test. */
+function toLogical(clientX, clientY) {
+  const rect = canvas.getBoundingClientRect();
+  const scale = Math.min(rect.width / FIELD.width, rect.height / FIELD.height);
+  const offX = (rect.width - FIELD.width * scale) / 2;
+  const offY = (rect.height - FIELD.height * scale) / 2;
+  return { x: (clientX - rect.left - offX) / scale, y: (clientY - rect.top - offY) / scale };
+}
+
+/** The dilemma card's two option boxes, in logical coordinates: the pointer hit test and the paint agree. */
+const CARD = { w: 760, h: 250 };
+function optionAt(point, dilemma) {
+  if (!dilemma || !point) return null;
+  const x = (FIELD.width - CARD.w) / 2;
+  const y = (FIELD.height - CARD.h) / 2 + 30;
+  for (let index = 0; index < dilemma.options.length; index += 1) {
+    const ox = x + 26 + index * 358;
+    const oy = y + 96;
+    if (point.x >= ox && point.x <= ox + 340 && point.y >= oy && point.y <= oy + 118) return dilemma.options[index].key;
   }
+  return null;
+}
+
+function snapshot(world) {
+  const state = world.state;
+  const route = nextTarget(state);
+  return {
+    phase: state.phase,
+    score: state.score,
+    fuel: Math.round(state.fuel),
+    ore: state.ore,
+    data: state.data,
+    hull: Math.round(state.hull),
+    sitesVisited: chartedCount(state),
+    sitesTotal: 5,
+    logLines: state.log.length,
+    bannerHeadline: state.banner.headline,
+    dilemma: state.activeDilemma ? state.activeDilemma.id : null,
+    beacon: state.beaconFound,
+    clock: formatClock(state.elapsed),
+    nextSite: route ? route.site.name : null,
+    nextAu: route ? Number(route.au.toFixed(1)) : 0,
+    eta: route ? Math.round(route.eta) : 0,
+    scan: state.scan.active ? 'sweeping' : state.scan.answer || 'ready',
+  };
 }
 
 function runShot(name) {
+  const world = createWorld(seed);
   const scene = stageShot(name, world);
   let painted = 0;
   function paint() {
-    renderer.draw(world.state, scene.screen, scene.best);
+    renderer.draw(world.state, starField, dust, scene);
     painted += 1;
     if (painted < 2) requestAnimationFrame(paint);
     else window.__shotReady = true;
   }
   requestAnimationFrame(paint);
+  window.__VOIDLIGHT__ = { getSnapshot: () => snapshot(world) };
 }
 
 function runGame() {
-  const input = createInput(canvas);
-  let screen = SCREEN_TITLE;
-  let best = readBest();
+  const world = createWorld(seed);
+  const input = createInput(canvas, toLogical);
   let accumulator = 0;
   let last = performance.now();
+  let paused = false;
 
-  // Screen readers (and anyone watching the page's text) hear the screen changes and each hit.
-  function announce(message) {
-    status.textContent = message;
-  }
-
-  function startGame() {
-    world.reset();
-    accumulator = 0;
-    screen = SCREEN_PLAY;
-    announce(`Playing. ${LIVES} lives.`);
-  }
-
-  function endGame() {
-    screen = SCREEN_OVER;
-    if (world.state.score > best) {
-      best = world.state.score;
-      saveBest(best);
-    }
-    announce(`Game over. Score ${world.state.score}. Best ${best}.`);
-  }
+  window.__VOIDLIGHT__ = { getSnapshot: () => snapshot(world) };
 
   function handleActions() {
     const actions = input.takeActions();
-    if (actions & ACTION_CONFIRM && (screen === SCREEN_TITLE || screen === SCREEN_OVER)) startGame();
-    else if (actions & ACTION_PAUSE && screen === SCREEN_PLAY) {
-      screen = SCREEN_PAUSED;
-      announce('Paused.');
-    } else if (actions & (ACTION_PAUSE | ACTION_CONFIRM) && screen === SCREEN_PAUSED) {
-      screen = SCREEN_PLAY;
-      announce('Playing.');
+    const point = input.takePointer();
+    const dilemma = world.state.activeDilemma;
+
+    if (actions & ACTION_PAUSE && world.state.phase !== PHASE_END) {
+      paused = !paused;
+      announce(paused ? 'Paused.' : 'Survey running.');
+      return;
+    }
+    if (dilemma) {
+      if (actions & ACTION_ANSWER_1) world.answer('1');
+      else if (actions & ACTION_ANSWER_2) world.answer('2');
+      else {
+        const key = optionAt(point, dilemma);
+        if (key) world.answer(key);
+      }
+      return;
+    }
+    if (world.state.phase === PHASE_BRIEFING && actions & (ACTION_CONFIRM | ACTION_ANSWER_1 | ACTION_ANSWER_2)) {
+      world.begin();
+      announce('Survey open. Chart five contacts, then sweep the beacon.');
     }
   }
 
-  function step() {
-    if (screen === SCREEN_TITLE) {
-      world.step(STEP, 0, true);
-      return;
+  function step(dt) {
+    const state = world.state;
+    const axes = input.axes();
+    // A turn is applied to the heading first, then the thrust goes along the heading: a ship, not a
+    // cursor. With no thrust the hull keeps its momentum, so a coast reads as drift.
+    if (axes.turn !== 0) state.ship.angle += axes.turn * TURN_RATE * dt;
+    const controls = {
+      thrustX: Math.cos(state.ship.angle) * axes.thrust,
+      thrustY: Math.sin(state.ship.angle) * axes.thrust,
+      scan: axes.scan,
+    };
+    const before = state.phase;
+    const events = world.step(dt, controls);
+    if (state.phase !== before) {
+      if (state.phase === PHASE_END) {
+        announce(state.beaconFound ? `Survey complete. Score ${state.score}.` : `Survey lost. Score ${state.score}.`);
+      } else {
+        announce('Survey open.');
+      }
     }
-    const events = world.step(STEP, input.direction(), false);
-    if (events & EVENT_OVER) endGame();
-    else if (events & EVENT_HIT) announce(world.state.lives === 1 ? 'Hit. 1 life left.' : `Hit. ${world.state.lives} lives left.`);
+    if (state.activeDilemma && before !== state.phase) announce('Decision required. Press 1 or 2.');
+    return events;
   }
 
   function frame(now) {
@@ -107,26 +154,25 @@ function runGame() {
     accumulator += Math.min((now - last) / 1000, MAX_FRAME);
     last = now;
     handleActions();
-    if (screen === SCREEN_TITLE || screen === SCREEN_PLAY) {
-      while (accumulator >= STEP && (screen === SCREEN_TITLE || screen === SCREEN_PLAY)) {
-        step();
+    if (!paused && world.state.phase !== PHASE_END) {
+      while (accumulator >= STEP) {
+        step(STEP);
         accumulator -= STEP;
       }
     } else {
       accumulator = 0;
     }
-    renderer.draw(world.state, screen, best);
+    renderer.draw(world.state, starField, dust, null);
   }
 
-  // Leaving the tab pauses a running game rather than letting blocks fall unseen.
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden && screen === SCREEN_PLAY) {
-      screen = SCREEN_PAUSED;
+    if (document.hidden && world.state.phase !== PHASE_END) {
+      paused = true;
       announce('Paused.');
     }
   });
 
-  announce('Block Dodger. Press Space or click to start.');
+  announce('Voidlight Survey. Press Enter to open the survey.');
   requestAnimationFrame(frame);
 }
 
