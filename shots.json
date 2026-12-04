@@ -1,6 +1,6 @@
 [
-  { "name": "01-end.jpg", "query": "?shot=end&seed=3" },
-  { "name": "02-start.jpg", "query": "?shot=start&seed=1" },
-  { "name": "03-play.jpg", "query": "?shot=play&seed=2" },
-  { "name": "04-crisis.jpg", "query": "?shot=crisis&seed=4" }
+  { "name": "01-crisis.jpg", "query": "?shot=crisis&seed=4" },
+  { "name": "02-end.jpg", "query": "?shot=end&seed=3" },
+  { "name": "03-start.jpg", "query": "?shot=start&seed=1" },
+  { "name": "04-play.jpg", "query": "?shot=play&seed=2" }
 ]
