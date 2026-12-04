@@ -2,7 +2,7 @@
 // window and centred. Every panel, number and label is laid out here in logical pixels, with
 // nothing smaller than 18px, so the chart, the resources, the discovery log, the mission
 // checklist, the dilemma cards and the victory totals all read at contact-sheet size.
-import { FIELD, FONT, FONT_TITLE, MAP, MISSION_GOALS, PALETTE, SHIP, SITES } from './config.js';
+import { AU_PX, FIELD, FONT, FONT_TITLE, MAP, MISSION_GOALS, PALETTE, SHIP, SITES } from './config.js';
 import {
   beaconOpen,
   chartedCount,
@@ -22,8 +22,12 @@ const LOG_ROW_H = 26;
 const LOG_MAX_ROWS = 5;
 const LOG_TEXT_W = R_PANEL_W - 18 - LOG_TEXT_X;
 
-/** The victory card: a short, centred band that leaves the chart, the hull and the sites visible. */
-const VICTORY = { w: 800, h: 206 };
+/**
+ * The victory card: a short band that spans the chart's width only. Its right edge stops 20px short of
+ * the resource column (x=776), so no checklist row, log line or meter is ever covered, and its height
+ * leaves the chart, the hull and the sites above and below it visible.
+ */
+const VICTORY = { x: MAP.x, w: R_PANEL_X - 20 - MAP.x, h: 206 };
 const VICTORY_SCRIM = 'rgba(3,6,12,0.25)';
 
 function roundRect(ctx, x, y, w, h, r) {
@@ -399,6 +403,24 @@ export function createRenderer(canvas) {
     const mh = h - 42;
     const sx = mw / MAP.w;
     const sy = mh / MAP.h;
+    // One scale mark, drawn at the minimap's own x scale: 1 AU of the chart, in miniature, so the
+    // dots carry a distance instead of being an unlabelled scatter.
+    const auBar = AU_PX * sx;
+    ctx.font = `bold 18px ${FONT}`;
+    const auLabelW = ctx.measureText('1 AU').width;
+    text('1 AU', x + w - 14, y + 22, 18, PALETTE.muted, 'right', true);
+    const barRight = x + w - 14 - auLabelW - 10;
+    const barLeft = barRight - auBar;
+    ctx.strokeStyle = PALETTE.muted;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(barLeft, y + 22);
+    ctx.lineTo(barRight, y + 22);
+    ctx.moveTo(barLeft, y + 16);
+    ctx.lineTo(barLeft, y + 22);
+    ctx.moveTo(barRight, y + 16);
+    ctx.lineTo(barRight, y + 22);
+    ctx.stroke();
     ctx.strokeStyle = PALETTE.panelEdge;
     ctx.lineWidth = 1;
     ctx.strokeRect(mx, my, mw, mh);
@@ -413,10 +435,32 @@ export function createRenderer(canvas) {
     }
     const px = mx + (state.ship.x - MAP.x) * sx;
     const py = my + (state.ship.y - MAP.y) * sy;
+    // The player's own mark: a bright triangle turned with the hull, labelled, so one dot reads as
+    // the ship and the rest as contacts.
+    ctx.save();
+    ctx.translate(px, py);
+    ctx.rotate(state.ship.angle);
     ctx.fillStyle = PALETTE.accent;
+    ctx.strokeStyle = '#04070d';
+    ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.arc(px, py, 4, 0, Math.PI * 2);
+    ctx.moveTo(7, 0);
+    ctx.lineTo(-5, -5);
+    ctx.lineTo(-5, 5);
+    ctx.closePath();
+    ctx.stroke();
     ctx.fill();
+    ctx.restore();
+    ctx.font = `bold 18px ${FONT}`;
+    const youW = ctx.measureText('YOU').width;
+    const youX = px + 10 + youW > mx + mw ? px - 10 - youW : px + 10;
+    const youY = Math.min(my + mh - 2, Math.max(my + 17, py + 6));
+    ctx.fillStyle = 'rgba(4,7,13,0.82)';
+    ctx.fillRect(youX - 2, youY - 17, youW + 4, 21);
+    ctx.fillStyle = PALETTE.text;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillText('YOU', youX, youY);
   }
 
   /** The dilemma card: the binary fork, big and central, answered with 1/2 or a click. */
@@ -444,12 +488,17 @@ export function createRenderer(canvas) {
     });
   }
 
-  /** The banner a discovery or decision lands: large, one second, unmissable. */
+  /**
+   * The banner a discovery or decision lands: large, one second, unmissable. It sits wholly inside
+   * the chart, clear of the resource column, and the victory screen never draws it: the victory card
+   * carries its own headline and totals, so a second toast would only cover the meters.
+   */
   function drawBanner(state) {
+    if (state.phase === PHASE_END) return;
     if (!state.banner.headline) return;
     const w = 700;
     const h = 92;
-    const x = (FIELD.width - w) / 2;
+    const x = MAP.x + (MAP.w - w) / 2;
     const y = 92;
     panel(x, y, w, h, 'rgba(9,20,33,0.95)', PALETTE.accent);
     text(state.banner.headline, x + w / 2, y + 40, 26, PALETTE.accent, 'center', true);
@@ -478,23 +527,33 @@ export function createRenderer(canvas) {
   }
 
   /**
-   * The victory card: SURVEY COMPLETE - BEACON FOUND with every total, packed into a short centred
-   * band so the chart, the hull and the contacts still show above and below it. The light scrim
-   * keeps the card readable without blacking the survey out.
+   * The victory card: SURVEY COMPLETE - BEACON FOUND with every total, packed into a short band that
+   * spans the chart only (its right edge stops 20px short of the resource column), so the checklist,
+   * the log and every meter stay fully readable. The light scrim keeps the card readable without
+   * blacking the survey out.
    */
   function drawVictory(state) {
     ctx.fillStyle = VICTORY_SCRIM;
     ctx.fillRect(0, 0, FIELD.width, FIELD.height);
     const w = VICTORY.w;
     const h = VICTORY.h;
-    const x = (FIELD.width - w) / 2;
+    const x = VICTORY.x;
     const y = (FIELD.height - h) / 2;
     panel(x, y, w, h, '#08131f', state.beaconFound ? PALETTE.accent : PALETTE.red);
     const headline = state.beaconFound ? 'SURVEY COMPLETE - BEACON FOUND' : 'SURVEY LOST';
-    text(headline, FIELD.width / 2, y + 40, 40, state.beaconFound ? PALETTE.accent : PALETTE.red, 'center', true);
+    const ink = state.beaconFound ? PALETTE.accent : PALETTE.red;
+    // The band is narrower than it once was, so the headline takes the largest size of its set that
+    // still fits the inner width: as large as the band allows, and never over its edge.
+    let headSize = 40;
+    for (const candidate of [40, 38, 36, 34]) {
+      ctx.font = `bold ${candidate}px ${FONT}`;
+      headSize = candidate;
+      if (ctx.measureText(headline).width <= w - 32) break;
+    }
+    text(headline, x + w / 2, y + 40, headSize, ink, 'center', true);
     text(
       state.beaconFound ? 'THE BEACON OF KETHRA ANSWERS. THE BELT IS CHARTED.' : state.failure,
-      FIELD.width / 2,
+      x + w / 2,
       y + 66,
       20,
       PALETTE.muted,
@@ -508,14 +567,14 @@ export function createRenderer(canvas) {
       ['SITES', `${chartedCount(state)}/${MISSION_GOALS.length}`],
       ['TIME', `${Math.floor(state.elapsed / 60)}:${String(Math.floor(state.elapsed % 60)).padStart(2, '0')}`],
     ];
-    const colW = (w - 60) / rows.length;
+    const colW = (w - 48) / rows.length;
     rows.forEach((row, index) => {
-      const cx = x + 30 + index * colW;
+      const cx = x + 24 + index * colW;
       text(row[0], cx, y + 102, 20, PALETTE.muted, 'left', true);
       text(row[1], cx, y + 138, 34, PALETTE.text, 'left', true);
     });
-    text('TOTAL SCORE', x + 30, y + 186, 24, PALETTE.muted, 'left', true);
-    text(String(state.score), x + w - 30, y + 190, 56, PALETTE.amber, 'right', true);
+    text('TOTAL SCORE', x + 24, y + 186, 24, PALETTE.muted, 'left', true);
+    text(String(state.score), x + w - 24, y + 190, 56, PALETTE.amber, 'right', true);
   }
 
   function drawControls(state) {
