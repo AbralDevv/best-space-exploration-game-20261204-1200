@@ -16,6 +16,15 @@ import {
 const R_PANEL_X = 776;
 const R_PANEL_W = 488;
 const LOG_LINES = 5;
+/** The discovery log: clock column, then the wrapped text column, inside the panel's own border. */
+const LOG_TEXT_X = 112;
+const LOG_ROW_H = 26;
+const LOG_MAX_ROWS = 5;
+const LOG_TEXT_W = R_PANEL_W - 18 - LOG_TEXT_X;
+
+/** The victory card: a short, centred band that leaves the chart, the hull and the sites visible. */
+const VICTORY = { w: 800, h: 206 };
+const VICTORY_SCRIM = 'rgba(3,6,12,0.25)';
 
 function roundRect(ctx, x, y, w, h, r) {
   ctx.beginPath();
@@ -81,6 +90,33 @@ export function createRenderer(canvas) {
     ctx.lineWidth = 1.5;
     roundRect(ctx, x, y, w, h, 6);
     ctx.stroke();
+  }
+
+  /** Cut one line short with an ellipsis: even a single long word never crosses the panel edge. */
+  function ellipsize(value, maxWidth) {
+    let out = String(value);
+    ctx.font = `18px ${FONT}`;
+    while (out.length > 1 && ctx.measureText(`${out}...`).width > maxWidth) out = out.slice(0, -1);
+    return `${out}...`;
+  }
+
+  /** Break a log line into as many rows as the panel's inner width needs, none over it. */
+  function wrapLine(value, maxWidth) {
+    ctx.font = `18px ${FONT}`;
+    const words = String(value).split(' ');
+    const rows = [];
+    let current = '';
+    for (const word of words) {
+      const candidate = current === '' ? word : `${current} ${word}`;
+      if (current === '' || ctx.measureText(candidate).width <= maxWidth) {
+        current = candidate;
+      } else {
+        rows.push(current);
+        current = word;
+      }
+    }
+    if (current !== '') rows.push(current);
+    return rows.map((row) => (ctx.measureText(row).width <= maxWidth ? row : ellipsize(row, maxWidth)));
   }
 
   function drawChart(state, starField, dust) {
@@ -267,16 +303,17 @@ export function createRenderer(canvas) {
     }
   }
 
+  /** Title on its own line, the mission line under it: the two can never collide. */
   function drawTopBar(state) {
-    text('VOIDLIGHT SURVEY', 20, 38, 26, PALETTE.text, 'left', true);
-    text('CHART THE SHATTERED BELT - FIND THE BEACON OF KETHRA', 260, 36, 18, PALETTE.muted, 'left');
+    text('VOIDLIGHT SURVEY', 20, 30, 26, PALETTE.text, 'left', true);
+    text('CHART THE SHATTERED BELT - FIND THE BEACON OF KETHRA', 20, 52, 18, PALETTE.muted, 'left');
     // Mission clock from the simulation, never the wall clock.
     const total = Math.floor(state.elapsed);
     const pad = (n) => (n < 10 ? `0${n}` : String(n));
     const clock = `${pad(Math.floor(total / 60))}:${pad(total % 60)}`;
-    text('SURVEY TIME', 1000, 26, 18, PALETTE.muted, 'right');
+    text('SURVEY TIME', 1000, 24, 18, PALETTE.muted, 'right');
     text(clock, 1000, 50, 24, PALETTE.text, 'right', true);
-    text('SCORE', 1258, 26, 18, PALETTE.muted, 'right');
+    text('SCORE', 1258, 24, 18, PALETTE.muted, 'right');
     text(String(state.score), 1258, 52, 30, PALETTE.amber, 'right', true);
   }
 
@@ -309,6 +346,11 @@ export function createRenderer(canvas) {
     text(open ? 'BEACON SIGNAL: OPEN' : 'BEACON SIGNAL: SEALED', x + 18, y + h - 12, 18, open ? PALETTE.green : PALETTE.dim, 'left', true);
   }
 
+  /**
+   * The discovery log: every row is wrapped (or ellipsized) to the panel's inner width, so no line
+   * can run past the border. The newest entries fill the panel's rows from the top; a block that
+   * would spill over the foot is left out rather than clipped.
+   */
   function drawLog(state) {
     const x = R_PANEL_X;
     const y = 396;
@@ -316,12 +358,32 @@ export function createRenderer(canvas) {
     const h = 200;
     panel(x, y, w, h);
     text('DISCOVERY LOG', x + 18, y + 28, 20, PALETTE.muted, 'left', true);
-    const lines = state.log.slice(-LOG_LINES);
-    lines.forEach((line, index) => {
-      const rowY = y + 58 + index * 28;
-      text(line.clock, x + 18, rowY, 18, PALETTE.accent, 'left');
-      text(line.text, x + 100, rowY, 18, PALETTE.text, 'left');
-    });
+    const blocks = state.log.slice(-LOG_LINES).map((line) => ({
+      clock: line.clock,
+      rows: wrapLine(line.text, LOG_TEXT_W),
+    }));
+    const kept = [];
+    let rowCount = 0;
+    for (let index = blocks.length - 1; index >= 0; index -= 1) {
+      const rows = blocks[index].rows.length;
+      if (rowCount + rows > LOG_MAX_ROWS) break;
+      kept.unshift(blocks[index]);
+      rowCount += rows;
+    }
+    if (kept.length === 0 && blocks.length > 0) {
+      const last = blocks[blocks.length - 1];
+      kept.push({ clock: last.clock, rows: last.rows.slice(0, LOG_MAX_ROWS) });
+      rowCount = kept[0].rows.length;
+    }
+    let row = 0;
+    for (const block of kept) {
+      block.rows.forEach((lineText, index) => {
+        const rowY = y + 58 + row * LOG_ROW_H;
+        if (index === 0) text(block.clock, x + 18, rowY, 18, PALETTE.accent, 'left');
+        text(lineText, x + LOG_TEXT_X, rowY, 18, PALETTE.text, 'left');
+        row += 1;
+      });
+    }
   }
 
   function drawMinimap(state) {
@@ -415,21 +477,25 @@ export function createRenderer(canvas) {
     text('FUEL OUT = ADRIFT. THE ASHEN DEPOT CACHE IS THE FAR REWARD.', x + 20, y + 118, 19, PALETTE.amber, 'left');
   }
 
-  /** The victory overlay: SURVEY COMPLETE - BEACON FOUND, with the run's totals. */
+  /**
+   * The victory card: SURVEY COMPLETE - BEACON FOUND with every total, packed into a short centred
+   * band so the chart, the hull and the contacts still show above and below it. The light scrim
+   * keeps the card readable without blacking the survey out.
+   */
   function drawVictory(state) {
-    ctx.fillStyle = 'rgba(3,6,12,0.78)';
+    ctx.fillStyle = VICTORY_SCRIM;
     ctx.fillRect(0, 0, FIELD.width, FIELD.height);
-    const w = 880;
-    const h = 460;
+    const w = VICTORY.w;
+    const h = VICTORY.h;
     const x = (FIELD.width - w) / 2;
     const y = (FIELD.height - h) / 2;
     panel(x, y, w, h, '#08131f', state.beaconFound ? PALETTE.accent : PALETTE.red);
     const headline = state.beaconFound ? 'SURVEY COMPLETE - BEACON FOUND' : 'SURVEY LOST';
-    text(headline, FIELD.width / 2, y + 62, 40, state.beaconFound ? PALETTE.accent : PALETTE.red, 'center', true);
+    text(headline, FIELD.width / 2, y + 40, 40, state.beaconFound ? PALETTE.accent : PALETTE.red, 'center', true);
     text(
       state.beaconFound ? 'THE BEACON OF KETHRA ANSWERS. THE BELT IS CHARTED.' : state.failure,
       FIELD.width / 2,
-      y + 96,
+      y + 66,
       20,
       PALETTE.muted,
       'center',
@@ -442,17 +508,14 @@ export function createRenderer(canvas) {
       ['SITES', `${chartedCount(state)}/${MISSION_GOALS.length}`],
       ['TIME', `${Math.floor(state.elapsed / 60)}:${String(Math.floor(state.elapsed % 60)).padStart(2, '0')}`],
     ];
-    const colW = (w - 120) / 3;
+    const colW = (w - 60) / rows.length;
     rows.forEach((row, index) => {
-      const col = index % 3;
-      const line = Math.floor(index / 3);
-      const cx = x + 60 + col * colW;
-      const cy = y + 160 + line * 84;
-      text(row[0], cx, cy, 20, PALETTE.muted, 'left', true);
-      text(row[1], cx, cy + 40, 34, PALETTE.text, 'left', true);
+      const cx = x + 30 + index * colW;
+      text(row[0], cx, y + 102, 20, PALETTE.muted, 'left', true);
+      text(row[1], cx, y + 138, 34, PALETTE.text, 'left', true);
     });
-    text('TOTAL SCORE', FIELD.width / 2, y + 344, 24, PALETTE.muted, 'center', true);
-    text(String(state.score), FIELD.width / 2, y + 404, 56, PALETTE.amber, 'center', true);
+    text('TOTAL SCORE', x + 30, y + 186, 24, PALETTE.muted, 'left', true);
+    text(String(state.score), x + w - 30, y + 190, 56, PALETTE.amber, 'right', true);
   }
 
   function drawControls(state) {
