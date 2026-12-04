@@ -74,6 +74,17 @@ function snapshot(world) {
     nextAu: route ? Number(route.au.toFixed(1)) : 0,
     eta: route ? Math.round(route.eta) : 0,
     scan: state.scan.active ? 'sweeping' : state.scan.answer || 'ready',
+    shipX: Math.round(state.ship.x),
+    shipY: Math.round(state.ship.y),
+    angle: Number(state.ship.angle.toFixed(3)),
+    sites: state.sites.map((site) => ({
+      id: site.id,
+      name: site.name,
+      x: site.x,
+      y: site.y,
+      beacon: Boolean(site.beacon),
+      surveyed: site.surveyed,
+    })),
   };
 }
 

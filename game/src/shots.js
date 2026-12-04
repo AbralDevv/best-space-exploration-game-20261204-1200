@@ -90,7 +90,8 @@ export function stageShot(name, world) {
   survey(world, 'kethra3', 2.0);
   if (scene === 'play') {
     survey(world, 'orun', 2.0);
-    coast(world, 0.9);
+    survey(world, 'vellum', 2.2);
+    coast(world, 0.5);
     return { phase: PHASE_SURVEY, scene };
   }
 
