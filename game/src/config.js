@@ -9,6 +9,13 @@ export const STEP = 1 / 60;
 /** The chart panel the ship flies in, in logical pixels. */
 export const MAP = { x: 16, y: 60, w: 744, h: 452 };
 
+/**
+ * The dilemma card's box, in logical pixels. render.js draws it and main.js hit-tests it, both from
+ * this one constant, so the row that is drawn is always the row a click lands on. It sits in the
+ * chart's top-left corner, short enough to leave the hull and the contacts below it visible.
+ */
+export const DILEMMA_CARD = { x: 20, y: 68, w: 560, h: 210 };
+
 /** Where the survey ship starts, at the chart's near edge: the origin buoy. */
 export const ORIGIN = { x: 112, y: 468 };
 
@@ -160,8 +167,9 @@ export const DILEMMA_OUTCOMES = {
 };
 
 export const PALETTE = {
-  space: '#05070e',
-  spaceFar: '#0a1322',
+  // The void itself, lifted a step so the belt reads as a lit place at contact-sheet size.
+  space: '#070d1a',
+  spaceFar: '#0d1a2e',
   panel: '#0c1626',
   panelEdge: '#1f3f5c',
   accent: '#33e3c8',

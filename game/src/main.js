@@ -4,7 +4,7 @@
 // ?seed=N fixes the belt. ?shot=start|play|crisis|end (with &seed=N) stages that survey through
 // the real rules instead of running the loop, paints it twice and sets window.__shotReady for a
 // screenshot. window.__VOIDLIGHT__.getSnapshot() reports the live state to the capture script.
-import { FIELD, STEP } from './config.js';
+import { DILEMMA_CARD, FIELD, STEP } from './config.js';
 import { createRandom, createStarField, createDustField } from './random.js';
 import { createWorld, formatClock, chartedCount, nextTarget, PHASE_BRIEFING, PHASE_END } from './world.js';
 import { ACTION_ANSWER_1, ACTION_ANSWER_2, ACTION_CONFIRM, ACTION_PAUSE, createInput } from './input.js';
@@ -39,16 +39,19 @@ function toLogical(clientX, clientY) {
   return { x: (clientX - rect.left - offX) / scale, y: (clientY - rect.top - offY) / scale };
 }
 
-/** The dilemma card's two option boxes, in logical coordinates: the pointer hit test and the paint agree. */
-const CARD = { w: 760, h: 250 };
+/**
+ * The dilemma card's two stacked option rows, in logical coordinates. Geometry comes from
+ * DILEMMA_CARD, the same constant render.js draws with, so the row that is drawn is the row a
+ * click lands on: row one at y + 88, row two at y + 148, each 52 high and inset 20 from the card.
+ */
 function optionAt(point, dilemma) {
   if (!dilemma || !point) return null;
-  const x = (FIELD.width - CARD.w) / 2;
-  const y = (FIELD.height - CARD.h) / 2 + 30;
+  const x = DILEMMA_CARD.x + 20;
+  const w = DILEMMA_CARD.w - 40;
   for (let index = 0; index < dilemma.options.length; index += 1) {
-    const ox = x + 26 + index * 358;
-    const oy = y + 96;
-    if (point.x >= ox && point.x <= ox + 340 && point.y >= oy && point.y <= oy + 118) return dilemma.options[index].key;
+    const oy = DILEMMA_CARD.y + 88 + index * 60;
+    const oh = 52;
+    if (point.x >= x && point.x <= x + w && point.y >= oy && point.y <= oy + oh) return dilemma.options[index].key;
   }
   return null;
 }

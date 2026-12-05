@@ -2,7 +2,12 @@
 // window and centred. Every panel, number and label is laid out here in logical pixels, with
 // nothing smaller than 18px, so the chart, the resources, the discovery log, the mission
 // checklist, the dilemma cards and the victory totals all read at contact-sheet size.
-import { AU_PX, FIELD, FONT, FONT_TITLE, MAP, MISSION_GOALS, PALETTE, SHIP, SITES } from './config.js';
+//
+// R2 pass (visual only, no rule touched): the hull is now a large readable survey skiff, each
+// contact is drawn as a PLACE (ice world, wreck, monolith, gas giant, depot, beacon) rather than a
+// dot, the void is lit by a fixed four-blob nebula, and the dilemma card moved to the chart's top
+// corner and became a stacked two-row pick so it no longer sits over the ship.
+import { AU_PX, DILEMMA_CARD, FIELD, FONT, MAP, MISSION_GOALS, PALETTE, SHIP, SITES } from './config.js';
 import {
   beaconOpen,
   chartedCount,
@@ -29,6 +34,28 @@ const LOG_TEXT_W = R_PANEL_W - 18 - LOG_TEXT_X;
  */
 const VICTORY = { x: MAP.x, w: R_PANEL_X - 20 - MAP.x, h: 206 };
 const VICTORY_SCRIM = 'rgba(3,6,12,0.25)';
+
+/**
+ * The four fixed nebula blooms that light the belt. Hardcoded on purpose: the chart is a place with a
+ * sky, and a seeded sky would move under the player between sessions. Teal, deep blue, amber and a
+ * dusty rose; deliberately no purple, which would be the generic space gradient this game avoids.
+ */
+const NEBULA = [
+  { x: 180, y: 130, r: 190, color: '51,227,200', alpha: 0.16 },
+  { x: 620, y: 420, r: 210, color: '63,110,190', alpha: 0.16 },
+  { x: 660, y: 90, r: 140, color: '255,180,84', alpha: 0.12 },
+  { x: 90, y: 430, r: 150, color: '190,120,140', alpha: 0.12 },
+];
+
+/** The visual radius of each kind of place, used for the label offset and the status ring. */
+const PLACE_RADIUS = {
+  'ICE WORLD': 30,
+  DERELICT: 26,
+  MONOLITH: 24,
+  'GAS GIANT': 44,
+  'FUEL DEPOT': 24,
+  BEACON: 22,
+};
 
 function roundRect(ctx, x, y, w, h, r) {
   ctx.beginPath();
@@ -123,23 +150,317 @@ export function createRenderer(canvas) {
     return rows.map((row) => (ctx.measureText(row).width <= maxWidth ? row : ellipsize(row, maxWidth)));
   }
 
+  // --- the chart's sky -------------------------------------------------------------------------
+
+  /** Paint the four fixed nebula blooms as soft radial washes under the stars. No purple, ever. */
+  function drawNebula() {
+    for (const bloom of NEBULA) {
+      const glow = ctx.createRadialGradient(bloom.x, bloom.y, 0, bloom.x, bloom.y, bloom.r);
+      glow.addColorStop(0, `rgba(${bloom.color},${bloom.alpha})`);
+      glow.addColorStop(0.55, `rgba(${bloom.color},${bloom.alpha * 0.45})`);
+      glow.addColorStop(1, `rgba(${bloom.color},0)`);
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(bloom.x, bloom.y, bloom.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  // --- one drawing per kind of place -----------------------------------------------------------
+
+  /** KETHRA-3: a pale ice disc with surface bands, a polar cap and a thin atmosphere ring. */
+  function drawIceWorld(x, y) {
+    const r = 30;
+    const body = ctx.createRadialGradient(x - 8, y - 10, 4, x, y, r);
+    body.addColorStop(0, '#d7ecf7');
+    body.addColorStop(0.65, '#a8cfe6');
+    body.addColorStop(1, '#7fb8d9');
+    ctx.fillStyle = body;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+    // Two darker surface bands, clipped to the disc so the edge stays round.
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.clip();
+    ctx.fillStyle = 'rgba(120,170,200,0.55)';
+    ctx.beginPath();
+    ctx.ellipse(x, y + 4, r * 0.95, 4, -0.18, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.ellipse(x, y + 15, r * 0.85, 3, 0.12, 0, Math.PI * 2);
+    ctx.fill();
+    // The polar cap.
+    ctx.fillStyle = 'rgba(255,255,255,0.85)';
+    ctx.beginPath();
+    ctx.ellipse(x, y - r * 0.68, r * 0.42, r * 0.26, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+    // Atmosphere.
+    ctx.strokeStyle = 'rgba(159,212,255,0.5)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(x, y, 34, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  /** VELLUM: three hull plates at fixed angles, four debris points and one blinking amber lamp. */
+  function drawDerelict(x, y, elapsed) {
+    const plates = [
+      { dx: -10, dy: -8, w: 30, h: 12, turn: -0.5 },
+      { dx: 8, dy: 4, w: 26, h: 10, turn: 0.35 },
+      { dx: -4, dy: 12, w: 20, h: 9, turn: -0.12 },
+    ];
+    for (const plate of plates) {
+      ctx.save();
+      ctx.translate(x + plate.dx, y + plate.dy);
+      ctx.rotate(plate.turn);
+      ctx.fillStyle = '#2a3648';
+      ctx.strokeStyle = '#4a5a70';
+      ctx.lineWidth = 1.5;
+      ctx.fillRect(-plate.w / 2, -plate.h / 2, plate.w, plate.h);
+      ctx.strokeRect(-plate.w / 2, -plate.h / 2, plate.w, plate.h);
+      ctx.restore();
+    }
+    // Debris, in a fixed cross pattern.
+    ctx.fillStyle = '#8fa6bd';
+    for (const mote of [[-24, -12], [22, -14], [24, 16], [-20, 18]]) {
+      ctx.fillRect(x + mote[0], y + mote[1], 3, 3);
+    }
+    // The one light left on: a slow amber blink.
+    ctx.globalAlpha = 0.5 + 0.5 * Math.sin(elapsed * 3);
+    ctx.fillStyle = PALETTE.amber;
+    ctx.beginPath();
+    ctx.arc(x + 6, y - 12, 3.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+
+  /** ORUN: an upright slab with a teal edge and a faint vertical shaft of light above it. */
+  function drawMonolith(x, y) {
+    const shaft = ctx.createLinearGradient(x, y - 60, x, y);
+    shaft.addColorStop(0, 'rgba(51,227,200,0)');
+    shaft.addColorStop(1, 'rgba(51,227,200,0.25)');
+    ctx.fillStyle = shaft;
+    ctx.fillRect(x - 5, y - 60, 10, 60);
+    ctx.fillStyle = '#141c2b';
+    ctx.strokeStyle = PALETTE.accent;
+    ctx.lineWidth = 2;
+    ctx.fillRect(x - 6, y - 20, 12, 40);
+    ctx.strokeRect(x - 6, y - 20, 12, 40);
+  }
+
+  /** THAL FRONT: the hero gas giant, bands + storm swirl + thin ring on the lower right. */
+  function drawGasGiant(x, y) {
+    const r = 44;
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.clip();
+    const bands = ['#e8d9b0', '#d9a96a', '#d98a4a', '#7fc4c9', '#e8d9b0'];
+    const bandH = (r * 2) / bands.length;
+    bands.forEach((color, index) => {
+      ctx.fillStyle = color;
+      ctx.fillRect(x - r, y - r + index * bandH, r * 2, bandH + 1);
+    });
+    // A storm spiral in the lower right, drawn as a narrowing arc.
+    ctx.strokeStyle = 'rgba(255,107,107,0.7)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    for (let step = 0; step <= 40; step += 1) {
+      const t = step / 40;
+      const angle = t * Math.PI * 2.4;
+      const radius = 4 + t * 16;
+      const px = x + 14 + Math.cos(angle) * radius;
+      const py = y + 14 + Math.sin(angle) * radius * 0.55;
+      if (step === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.stroke();
+    ctx.restore();
+    // The thin ring, crossing in front of the lower half of the disc.
+    ctx.save();
+    ctx.strokeStyle = 'rgba(232,217,176,0.4)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.ellipse(x, y + 6, r + 16, 12, -0.28, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  /** ASHEN DEPOT: a hexagonal hub with three docking arms and two status lights. */
+  function drawDepot(x, y) {
+    const r = 22;
+    ctx.fillStyle = '#1a2a3a';
+    ctx.strokeStyle = PALETTE.blue;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    for (let corner = 0; corner < 6; corner += 1) {
+      const angle = (corner / 6) * Math.PI * 2 - Math.PI / 2;
+      const px = x + Math.cos(angle) * r;
+      const py = y + Math.sin(angle) * r;
+      if (corner === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    // Three docking arms with their little tenders.
+    const arms = [-Math.PI / 2, Math.PI / 6, (5 * Math.PI) / 6];
+    ctx.strokeStyle = PALETTE.blue;
+    ctx.lineWidth = 2;
+    for (const angle of arms) {
+      const ax = x + Math.cos(angle) * r;
+      const ay = y + Math.sin(angle) * r;
+      const bx = x + Math.cos(angle) * (r + 12);
+      const by = y + Math.sin(angle) * (r + 12);
+      ctx.beginPath();
+      ctx.moveTo(ax, ay);
+      ctx.lineTo(bx, by);
+      ctx.stroke();
+      ctx.fillStyle = '#1a2a3a';
+      ctx.fillRect(bx - 3, by - 3, 6, 6);
+    }
+    ctx.fillStyle = PALETTE.green;
+    ctx.fillRect(x - 8, y - 2, 4, 4);
+    ctx.fillStyle = PALETTE.amber;
+    ctx.fillRect(x + 4, y - 2, 4, 4);
+  }
+
+  /** KETHRA BEACON: a narrow tower with a pulsing amber shaft and a halo. */
+  function drawBeacon(x, y, elapsed) {
+    const pulse = 0.4 + 0.3 * Math.sin(elapsed * 4);
+    ctx.globalAlpha = pulse;
+    const shaft = ctx.createLinearGradient(x, y - 80, x, y);
+    shaft.addColorStop(0, 'rgba(255,180,84,0)');
+    shaft.addColorStop(1, 'rgba(255,180,84,0.9)');
+    ctx.fillStyle = shaft;
+    ctx.fillRect(x - 4, y - 80, 8, 80);
+    ctx.globalAlpha = 1;
+    // Halo around the lamp.
+    const halo = ctx.createRadialGradient(x, y - 14, 0, x, y - 14, 18);
+    halo.addColorStop(0, 'rgba(255,180,84,0.35)');
+    halo.addColorStop(1, 'rgba(255,180,84,0)');
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(x, y - 14, 18, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#141c2b';
+    ctx.strokeStyle = PALETTE.amber;
+    ctx.lineWidth = 2;
+    ctx.fillRect(x - 5, y - 20, 10, 34);
+    ctx.strokeRect(x - 5, y - 20, 10, 34);
+    ctx.fillStyle = PALETTE.amber;
+    ctx.beginPath();
+    ctx.arc(x, y - 14, 3, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  /** Dispatch one contact to its place drawing. Pure: state + elapsed, never a clock or a die. */
+  function drawPlace(site, elapsed) {
+    switch (site.kind) {
+      case 'ICE WORLD':
+        drawIceWorld(site.x, site.y);
+        break;
+      case 'DERELICT':
+        drawDerelict(site.x, site.y, elapsed);
+        break;
+      case 'MONOLITH':
+        drawMonolith(site.x, site.y);
+        break;
+      case 'GAS GIANT':
+        drawGasGiant(site.x, site.y);
+        break;
+      case 'FUEL DEPOT':
+        drawDepot(site.x, site.y);
+        break;
+      default:
+        drawBeacon(site.x, site.y, elapsed);
+        break;
+    }
+  }
+
+  /** The survey skiff: a large dart with two engine nozzles burning behind it. */
+  function drawShip(state) {
+    const ship = state.ship;
+    ctx.save();
+    ctx.translate(ship.x, ship.y);
+    ctx.rotate(ship.angle);
+    // Engine plumes: a gradient tail that breathes with the simulation clock, never the wall clock.
+    const flame = 28 + Math.sin(state.elapsed * 22) * 6;
+    for (const side of [-7, 7]) {
+      const plume = ctx.createLinearGradient(-18, side, -18 - flame, side);
+      plume.addColorStop(0, 'rgba(255,196,110,0.95)');
+      plume.addColorStop(0.5, 'rgba(255,150,70,0.55)');
+      plume.addColorStop(1, 'rgba(255,120,50,0)');
+      ctx.fillStyle = plume;
+      ctx.beginPath();
+      ctx.moveTo(-18, side - 4);
+      ctx.lineTo(-18 - flame, side);
+      ctx.lineTo(-18, side + 4);
+      ctx.closePath();
+      ctx.fill();
+      // Nozzle glow.
+      const glow = ctx.createRadialGradient(-18, side, 0, -18, side, 8);
+      glow.addColorStop(0, 'rgba(255,210,140,0.9)');
+      glow.addColorStop(1, 'rgba(255,150,70,0)');
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(-18, side, 8, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // The dart: nose at +34, wings swept back to (-20, +/-16), tail notch at (-14,0).
+    ctx.fillStyle = '#e9f2fa';
+    ctx.strokeStyle = PALETTE.accent;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(34, 0);
+    ctx.lineTo(-4, -8);
+    ctx.lineTo(-20, -16);
+    ctx.lineTo(-14, 0);
+    ctx.lineTo(-20, 16);
+    ctx.lineTo(-4, 8);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    // Cockpit.
+    ctx.fillStyle = PALETTE.amber;
+    ctx.beginPath();
+    ctx.arc(12, 0, 3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+    // The selection ring: a thin accent circle around the whole visual ship.
+    ctx.strokeStyle = 'rgba(51,227,200,0.55)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(ship.x, ship.y, 40, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  // --- the chart -------------------------------------------------------------------------------
+
   function drawChart(state, starField, dust) {
     panel(MAP.x, MAP.y, MAP.w, MAP.h, PALETTE.space);
     ctx.save();
     roundRect(ctx, MAP.x, MAP.y, MAP.w, MAP.h, 6);
     ctx.clip();
 
-    // The far gradient of open space, then the seeded stars and dust: the belt is a place, not noise.
+    // The far gradient of open space, then the fixed nebula, then the seeded stars and dust.
     const grad = ctx.createLinearGradient(MAP.x, MAP.y, MAP.x + MAP.w, MAP.y + MAP.h);
     grad.addColorStop(0, PALETTE.spaceFar);
     grad.addColorStop(1, PALETTE.space);
     ctx.fillStyle = grad;
     ctx.fillRect(MAP.x, MAP.y, MAP.w, MAP.h);
 
+    drawNebula();
+
     for (const star of starField) {
       ctx.globalAlpha = star.bright;
       ctx.fillStyle = star.warm ? PALETTE.amber : PALETTE.star;
-      ctx.fillRect(MAP.x + star.x, MAP.y + star.y, star.size, star.size);
+      // The brightest stars are drawn a pixel or two wider: depth without another pass.
+      const size = star.bright > 0.8 ? 3 : star.size;
+      ctx.fillRect(MAP.x + star.x, MAP.y + star.y, size, size);
     }
     ctx.globalAlpha = 1;
     for (const mote of dust) {
@@ -181,13 +502,13 @@ export function createRenderer(canvas) {
       ctx.setLineDash([]);
     }
 
-    // Belt rocks.
+    // Belt rocks, a little lighter than they were so they read as stone in the lit void.
     for (const rock of state.rocks) {
       ctx.save();
       ctx.translate(rock.x, rock.y);
       ctx.rotate(rock.turn);
-      ctx.fillStyle = '#243349';
-      ctx.strokeStyle = '#3d5675';
+      ctx.fillStyle = '#2c3d55';
+      ctx.strokeStyle = '#4a6484';
       ctx.lineWidth = 1.5;
       ctx.beginPath();
       for (let corner = 0; corner < 7; corner += 1) {
@@ -204,34 +525,32 @@ export function createRenderer(canvas) {
       ctx.restore();
     }
 
-    // The six charted contacts, by name, each with its kind and its state.
+    // The six contacts as places: a drawing per kind, a status ring, then the name beside it.
     for (const site of state.sites) {
       const locked = site.beacon && !beaconOpen(state);
       const done = site.surveyed;
       const color = locked ? PALETTE.dim : done ? PALETTE.green : PALETTE.site;
+      const radius = PLACE_RADIUS[site.kind] ?? 24;
+      drawPlace(site, state.elapsed);
+      // The status ring: green once charted, dim while sealed, pale blue while open.
       ctx.strokeStyle = color;
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.arc(site.x, site.y, site.beacon ? 11 : 8, 0, Math.PI * 2);
+      ctx.arc(site.x, site.y, radius + 6, 0, Math.PI * 2);
       ctx.stroke();
       if (done) {
         ctx.fillStyle = color;
         ctx.beginPath();
-        ctx.arc(site.x, site.y, site.beacon ? 7 : 4, 0, Math.PI * 2);
+        ctx.arc(site.x + radius + 2, site.y - radius - 2, 4, 0, Math.PI * 2);
         ctx.fill();
       }
-      if (site.beacon) {
-        ctx.strokeStyle = color;
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.arc(site.x, site.y, 18, 0, Math.PI * 2);
-        ctx.stroke();
-      }
+      // The name, offset clear of the place's own drawing rather than of a dot.
       const label = site.name;
       ctx.font = `bold 18px ${FONT}`;
       const width = ctx.measureText(label).width;
-      const right = site.x + width + 14 < MAP.x + MAP.w;
-      const lx = right ? site.x + 14 : site.x - 14 - width;
+      const gap = radius + 14;
+      const right = site.x + width + gap < MAP.x + MAP.w;
+      const lx = right ? site.x + gap : site.x - gap - width;
       const ly = site.y + 6;
       ctx.fillStyle = 'rgba(5,7,14,0.72)';
       ctx.fillRect(lx - 4, ly - 16, width + 8, 22);
@@ -249,41 +568,8 @@ export function createRenderer(canvas) {
     ctx.stroke();
     text('ORIGIN', 100, 496, 18, PALETTE.amber, 'center');
 
-    // The hull: a thrust plume behind it and a hull ring around it.
-    const ship = state.ship;
-    ctx.save();
-    ctx.translate(ship.x, ship.y);
-    ctx.rotate(ship.angle);
-    if (ship.thrusting) {
-      const flame = 20 + Math.sin(state.elapsed * 22) * 5;
-      const plume = ctx.createLinearGradient(-8, 0, -8 - flame, 0);
-      plume.addColorStop(0, 'rgba(255,180,84,0.95)');
-      plume.addColorStop(1, 'rgba(255,180,84,0)');
-      ctx.fillStyle = plume;
-      ctx.beginPath();
-      ctx.moveTo(-8, -6);
-      ctx.lineTo(-8 - flame, 0);
-      ctx.lineTo(-8, 6);
-      ctx.closePath();
-      ctx.fill();
-    }
-    ctx.fillStyle = PALETTE.text;
-    ctx.strokeStyle = PALETTE.accent;
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(16, 0);
-    ctx.lineTo(-9, -9);
-    ctx.lineTo(-4, 0);
-    ctx.lineTo(-9, 9);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-    ctx.restore();
-    ctx.strokeStyle = PALETTE.accent;
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.arc(ship.x, ship.y, SHIP.radius + 7, 0, Math.PI * 2);
-    ctx.stroke();
+    // The hull last, on top of every place: the ship is the one thing that must never be missed.
+    drawShip(state);
 
     ctx.restore();
 
@@ -464,33 +750,31 @@ export function createRenderer(canvas) {
   }
 
   /**
-   * The dilemma card: the binary fork answered with 1/2 or a click. It is laid out over the chart
-   * column only (x=20, right edge 756), so the checklist rows, the log and every meter at x=776
-   * stay uncovered and readable while the dilemma waits for an answer.
+   * The dilemma card, up in the chart's top-left corner and small enough to leave the ship and the
+   * contacts in view. Geometry comes from DILEMMA_CARD in config.js, the same constant main.js uses
+   * for its pointer hit test, so a click always lands on the row that is drawn.
    */
   function drawDilemma(state) {
     const card = state.activeDilemma;
     if (!card) return;
-    const w = 736;
-    const h = 250;
-    const x = 20;
-    const y = (FIELD.height - h) / 2 + 30;
+    const { x, y, w, h } = DILEMMA_CARD;
     const pad = 20;
-    const gap = 24;
-    const ow = (w - pad * 2 - gap) / 2;
-    const oh = 118;
-    ctx.fillStyle = 'rgba(5,7,14,0.28)';
-    ctx.fillRect(0, 0, FIELD.width, FIELD.height);
+    // A soft shadow instead of a full-field scrim: the survey stays visible behind the card.
+    ctx.fillStyle = 'rgba(3,6,12,0.55)';
+    roundRect(ctx, x - 6, y - 6, w + 12, h + 12, 10);
+    ctx.fill();
     panel(x, y, w, h, '#0d1b2c', PALETTE.amber);
-    text(card.title, x + pad, y + 40, 24, PALETTE.amber, 'left', true);
-    text(card.prompt, x + pad, y + 72, 20, PALETTE.text, 'left');
+    text(card.title, x + pad, y + 36, 24, PALETTE.amber, 'left', true);
+    text(card.prompt, x + pad, y + 64, 20, PALETTE.text, 'left');
+    // Two stacked full-width rows, same geometry as main.js optionAt().
     card.options.forEach((option, index) => {
-      const ox = x + pad + index * (ow + gap);
-      const oy = y + 96;
+      const ox = x + pad;
+      const oy = y + 88 + index * 60;
+      const ow = w - pad * 2;
+      const oh = 52;
       panel(ox, oy, ow, oh, '#12243a', option.tag === 'RISK' ? PALETTE.red : PALETTE.green);
-      text(`[${option.key}] ${option.label}`, ox + 16, oy + 34, 22, PALETTE.text, 'left', true);
-      text(option.effect, ox + 16, oy + 64, 18, option.tag === 'RISK' ? PALETTE.red : PALETTE.green, 'left');
-      text(option.tag, ox + 16, oy + 96, 18, PALETTE.muted, 'left', true);
+      text(`[${option.key}] ${option.label}`, ox + 14, oy + 22, 20, PALETTE.text, 'left', true);
+      text(`${option.effect} \u00b7 ${option.tag}`, ox + 14, oy + 44, 18, option.tag === 'RISK' ? PALETTE.red : PALETTE.green, 'left');
     });
   }
 
@@ -514,7 +798,9 @@ export function createRenderer(canvas) {
   function drawScanAnswer(state) {
     if (state.scan.active) {
       text('SCANNING...', MAP.x + MAP.w / 2, MAP.y + 30, 22, PALETTE.accent, 'center', true);
-    } else if (state.scan.answer) {
+    } else if (state.scan.answer && !state.activeDilemma) {
+      // With the dilemma card up, the card IS the answer: printing the scan line would only collide
+      // with it now that the card has moved to the top of the chart.
       text(`SCAN: ${state.scan.answer}`, MAP.x + MAP.w / 2, MAP.y + 30, 20, PALETTE.amber, 'center', true);
     }
   }
