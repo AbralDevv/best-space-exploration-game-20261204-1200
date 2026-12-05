@@ -1,3 +1,9 @@
+// Entrypoint for VOIDLIGHT SURVEY, our submission to make.fun's "Make the best space exploration game" bounty.
+// The game is a browser-playable space survey run: you pilot a probe through star systems, charting bodies and
+// spending limited fuel and scan charges as you go, served as static files from game/.
+// This file is the hand-in: it copies game/ and screenshots/ next to it into the output directory and builds
+// dossier.json there, the summary the judge reads, using the vendored make.fun library.
+//
 // A working best-game-01 entry (Node 22, standard library only): the game is this directory's
 // game/ folder, plain static files a desktop browser loads offline (game/index.html and its ES
 // modules, no library and no network request), and the program hands it in. It copies game/ and
