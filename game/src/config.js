@@ -171,7 +171,7 @@ export const PALETTE = {
   red: '#ff6b6b',
   text: '#e9f2fa',
   muted: '#8fa6bd',
-  dim: '#5b7288',
+  dim: '#788da4',
   star: '#cfe3f5',
   site: '#9fd4ff',
 };

@@ -463,24 +463,30 @@ export function createRenderer(canvas) {
     ctx.fillText('YOU', youX, youY);
   }
 
-  /** The dilemma card: the binary fork, big and central, answered with 1/2 or a click. */
+  /**
+   * The dilemma card: the binary fork answered with 1/2 or a click. It is laid out over the chart
+   * column only (x=20, right edge 756), so the checklist rows, the log and every meter at x=776
+   * stay uncovered and readable while the dilemma waits for an answer.
+   */
   function drawDilemma(state) {
     const card = state.activeDilemma;
     if (!card) return;
-    const w = 760;
+    const w = 736;
     const h = 250;
-    const x = (FIELD.width - w) / 2;
+    const x = 20;
     const y = (FIELD.height - h) / 2 + 30;
-    ctx.fillStyle = 'rgba(5,7,14,0.72)';
+    const pad = 20;
+    const gap = 24;
+    const ow = (w - pad * 2 - gap) / 2;
+    const oh = 118;
+    ctx.fillStyle = 'rgba(5,7,14,0.28)';
     ctx.fillRect(0, 0, FIELD.width, FIELD.height);
     panel(x, y, w, h, '#0d1b2c', PALETTE.amber);
-    text(card.title, x + 26, y + 40, 24, PALETTE.amber, 'left', true);
-    text(card.prompt, x + 26, y + 72, 20, PALETTE.text, 'left');
+    text(card.title, x + pad, y + 40, 24, PALETTE.amber, 'left', true);
+    text(card.prompt, x + pad, y + 72, 20, PALETTE.text, 'left');
     card.options.forEach((option, index) => {
-      const ox = x + 26 + index * 358;
+      const ox = x + pad + index * (ow + gap);
       const oy = y + 96;
-      const ow = 340;
-      const oh = 118;
       panel(ox, oy, ow, oh, '#12243a', option.tag === 'RISK' ? PALETTE.red : PALETTE.green);
       text(`[${option.key}] ${option.label}`, ox + 16, oy + 34, 22, PALETTE.text, 'left', true);
       text(option.effect, ox + 16, oy + 64, 18, option.tag === 'RISK' ? PALETTE.red : PALETTE.green, 'left');
